@@ -42,6 +42,28 @@ function isPayment(transaction) {
   return getTransactionType(transaction) === "payment";
 }
 
+async function getOfficeTransactions(officeId) {
+  const pageSize = 1000;
+  const allTransactions = [];
+
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await supabase
+      .from("transactions")
+      .select("id, person_id, amount, type, transaction_type")
+      .eq("office_id", officeId)
+      .order("id", { ascending: true })
+      .range(from, from + pageSize - 1);
+
+    if (error) throw error;
+
+    const page = data || [];
+    allTransactions.push(...page);
+    if (page.length < pageSize) break;
+  }
+
+  return allTransactions;
+}
+
 function People() {
   const navigate = useNavigate();
 
@@ -92,27 +114,36 @@ function People() {
 
       if (peopleError) throw peopleError;
 
-      const { data: transactions, error: transactionsError } = await supabase
-        .from("transactions")
-        .select("id, person_id, amount, type, transaction_type")
-        .eq("office_id", office.id);
+      const transactions = await getOfficeTransactions(office.id);
+      const totalsByPerson = new Map();
 
-      if (transactionsError) throw transactionsError;
+      transactions.forEach((transaction) => {
+        const personId = String(transaction.person_id);
+        const totals = totalsByPerson.get(personId) || {
+          totalDebt: 0,
+          totalPayments: 0,
+          transactionCount: 0,
+        };
+        totals.transactionCount += 1;
+        if (isDebt(transaction)) {
+          totals.totalDebt += Math.abs(Number(transaction.amount) || 0);
+        } else if (isPayment(transaction)) {
+          totals.totalPayments += Math.abs(Number(transaction.amount) || 0);
+        }
+        totalsByPerson.set(personId, totals);
+      });
 
       const peopleWithBalance = (peopleData || []).map((person) => {
-        const personTransactions = (transactions || []).filter(
-          (t) => t.person_id === person.id
+        const totals = totalsByPerson.get(String(person.id));
+        const totalDebt = totals?.totalDebt || 0;
+        const totalPayments = totals?.totalPayments || 0;
+        const savedBalance = Math.max(
+          0,
+          Number(person.balance ?? person.amount) || 0
         );
-
-        const totalDebt = personTransactions
-          .filter(isDebt)
-          .reduce((sum, t) => sum + Math.abs(Number(t.amount) || 0), 0);
-
-        const totalPayments = personTransactions
-          .filter(isPayment)
-          .reduce((sum, t) => sum + Math.abs(Number(t.amount) || 0), 0);
-
-        const balance = Math.max(0, totalDebt - totalPayments);
+        const balance = totals?.transactionCount
+          ? Math.max(0, totalDebt - totalPayments)
+          : savedBalance;
 
         return {
           ...person,
