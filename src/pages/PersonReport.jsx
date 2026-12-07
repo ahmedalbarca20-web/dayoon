@@ -17,6 +17,7 @@ import {
 
 import { supabase } from "../services/supabase";
 import { getCurrentOffice } from "../services/people";
+import { notifyWhatsAppEvent } from "../services/whatsapp";
 
 function formatAmount(value) {
   return Math.abs(Number(value) || 0).toLocaleString("en-US");
@@ -51,6 +52,17 @@ function formatDate(date) {
   });
 }
 
+async function getNotificationWarning(transactionId, eventType) {
+  try {
+    const result = await notifyWhatsAppEvent(transactionId, eventType);
+    if (result.sent || result.duplicate) return "";
+    return result.reason || result.error || "لم يتم إرسال الإشعار";
+  } catch (error) {
+    console.error("تعذر إرسال إشعار WhatsApp:", error);
+    return error?.message || "تعذر إرسال إشعار WhatsApp";
+  }
+}
+
 export default function PersonReport() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -67,6 +79,7 @@ export default function PersonReport() {
     amount: "",
     note: "",
     date: new Date().toISOString().split("T")[0],
+    expiresOn: "",
   });
 
 
@@ -114,6 +127,17 @@ export default function PersonReport() {
     loadReport();
   }, [id]);
 
+  function openTransaction(type) {
+    setTransactionType(type);
+    setTxForm({
+      amount: "",
+      note: "",
+      date: new Date().toISOString().split("T")[0],
+      expiresOn: "",
+    });
+    setShowTransaction(true);
+  }
+
   async function handleAddTransaction(e) {
     e.preventDefault();
     const amount = Math.abs(Number(txForm.amount) || 0);
@@ -121,21 +145,36 @@ export default function PersonReport() {
       alert("يرجى إدخال مبلغ صحيح");
       return;
     }
+    if (
+      transactionType === "debt" &&
+      txForm.expiresOn &&
+      txForm.expiresOn < txForm.date
+    ) {
+      alert("تاريخ الانتهاء يجب ألا يسبق تاريخ تسجيل الدين");
+      return;
+    }
 
     try {
       setSaving(true);
+      let notificationWarning = "";
       const office = await getCurrentOffice();
       if (!office) return;
 
-      const { error: txError } = await supabase.from("transactions").insert({
-        office_id: office.id,
-        person_id: id,
-        type: transactionType,
-        transaction_type: transactionType,
-        amount,
-        note: txForm.note.trim() || null,
-        transaction_date: txForm.date,
-      });
+      const { data: transaction, error: txError } = await supabase
+        .from("transactions")
+        .insert({
+          office_id: office.id,
+          person_id: id,
+          type: transactionType,
+          transaction_type: transactionType,
+          amount,
+          note: txForm.note.trim() || null,
+          transaction_date: txForm.date,
+          expires_on:
+            transactionType === "debt" ? txForm.expiresOn || null : null,
+        })
+        .select("id")
+        .single();
 
       if (txError) throw txError;
 
@@ -154,13 +193,22 @@ export default function PersonReport() {
         .eq("id", id)
         .eq("office_id", office.id);
 
+      notificationWarning = await getNotificationWarning(
+        transaction.id,
+        transactionType === "debt" ? "activation" : "payment"
+      );
+
       setShowTransaction(false);
       setTxForm({
         amount: "",
         note: "",
         date: new Date().toISOString().split("T")[0],
+        expiresOn: "",
       });
       await loadReport();
+      if (notificationWarning) {
+        alert(`تم تسجيل الحركة، لكن لم يُرسل إشعار WhatsApp: ${notificationWarning}`);
+      }
     } catch (err) {
       console.error(err);
       alert(err?.message || "تعذر إضافة الحركة");
@@ -229,8 +277,7 @@ export default function PersonReport() {
           <button
             type="button"
             onClick={() => {
-              setTransactionType("debt");
-              setShowTransaction(true);
+              openTransaction("debt");
             }}
             className="inline-flex items-center gap-1.5 rounded-xl bg-rose-50 px-4 py-2.5 text-xs font-bold text-rose-600 hover:bg-rose-100 active:scale-98 transition"
           >
@@ -241,8 +288,7 @@ export default function PersonReport() {
           <button
             type="button"
             onClick={() => {
-              setTransactionType("payment");
-              setShowTransaction(true);
+              openTransaction("payment");
             }}
             className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-50 px-4 py-2.5 text-xs font-bold text-emerald-600 hover:bg-emerald-100 active:scale-98 transition"
           >
@@ -536,6 +582,23 @@ export default function PersonReport() {
                   className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm font-semibold outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
                 />
               </div>
+
+              {transactionType === "debt" && (
+                <div>
+                  <label className="mb-1.5 block text-xs font-bold text-slate-700">
+                    تاريخ الانتهاء (اختياري)
+                  </label>
+                  <input
+                    type="date"
+                    min={txForm.date}
+                    value={txForm.expiresOn}
+                    onChange={(e) =>
+                      setTxForm({ ...txForm, expiresOn: e.target.value })
+                    }
+                    className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm font-semibold outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                  />
+                </div>
+              )}
 
               <div>
                 <label className="mb-1.5 block text-xs font-bold text-slate-700">

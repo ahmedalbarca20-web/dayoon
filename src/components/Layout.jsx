@@ -7,6 +7,7 @@ import {
   Users,
   FileText,
   Settings,
+  BellRing,
   LogOut,
   ChevronLeft,
   ShieldAlert,
@@ -62,6 +63,11 @@ function Layout({ children }) {
       label: "التقارير",
       icon: FileText,
       path: "/reports",
+    },
+    {
+      label: "تذكيرات الاستحقاق",
+      icon: BellRing,
+      path: "/reminders",
     },
     {
       label: "الإعدادات",

@@ -4,10 +4,14 @@ import { User, Database, LogOut, Check, LockKeyhole, Loader2 } from "lucide-reac
 import { supabase } from "../services/supabase";
 import { getCurrentOffice, updateOfficeProfile } from "../services/people";
 
+const defaultReminderMessage =
+  "مرحباً {name}، نذكّرك بأن موعد استحقاق الدين بتاريخ {expiry}. مبلغ الدين: {amount}، والرصيد المتبقي: {balance}.";
+
 export default function Settings() {
   const navigate = useNavigate();
   const [userEmail, setUserEmail] = useState("");
   const [officeName, setOfficeName] = useState("");
+  const [reminderMessage, setReminderMessage] = useState(defaultReminderMessage);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [savingPassword, setSavingPassword] = useState(false);
@@ -37,6 +41,11 @@ export default function Settings() {
         }
         if (!cancelled && office?.name) {
           setOfficeName(office.name);
+        }
+        if (!cancelled) {
+          setReminderMessage(
+            office?.whatsapp_reminder_message || defaultReminderMessage
+          );
         }
       } catch (err) {
         console.error(err);
@@ -68,12 +77,19 @@ export default function Settings() {
       setError("يرجى إدخال اسم المكتب");
       return;
     }
+    if (!reminderMessage.trim()) {
+      setError("يرجى كتابة نص رسالة التذكير");
+      return;
+    }
 
     try {
       setSaving(true);
       setError("");
-      await updateOfficeProfile({ name: officeName.trim() });
-      setSavedSuccess("تم حفظ اسم المكتب بنجاح");
+      await updateOfficeProfile({
+        name: officeName.trim(),
+        whatsapp_reminder_message: reminderMessage.trim(),
+      });
+      setSavedSuccess("تم حفظ إعدادات المكتب ورسالة التذكير");
       setTimeout(() => setSavedSuccess(""), 3000);
     } catch (err) {
       console.error(err);
@@ -175,6 +191,25 @@ export default function Settings() {
             />
           </div>
 
+          <div>
+            <label className="mb-1.5 block text-xs font-bold text-slate-700">
+              نص رسالة تذكير واتساب
+            </label>
+            <textarea
+              value={reminderMessage}
+              onChange={(e) => setReminderMessage(e.target.value)}
+              rows={4}
+              maxLength={1000}
+              placeholder={defaultReminderMessage}
+              className="w-full resize-y rounded-xl border border-slate-200 px-4 py-3 text-sm font-medium leading-6 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+            />
+            <p className="mt-1 text-[11px] leading-5 text-slate-500">
+              المتغيرات المتاحة: {"{name}"} اسم الشخص، {"{expiry}"} تاريخ
+              الاستحقاق، {"{amount}"} مبلغ الدين، {"{balance}"} الرصيد المتبقي.
+              ستفتح الرسالة في واتساب لتضغط إرسال بنفسك.
+            </p>
+          </div>
+
           <div className="pt-2">
             <button
               type="submit"
@@ -182,7 +217,7 @@ export default function Settings() {
               className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-xs font-bold text-white shadow-md shadow-blue-500/20 hover:bg-blue-700 active:scale-98 transition disabled:opacity-60"
             >
               {saving && <Loader2 size={14} className="animate-spin" />}
-              <span>{saving ? "جاري الحفظ..." : "حفظ التغييرات"}</span>
+              <span>{saving ? "جاري الحفظ..." : "حفظ الإعدادات"}</span>
             </button>
           </div>
         </form>

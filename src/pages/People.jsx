@@ -19,6 +19,7 @@ import {
 
 import { supabase } from "../services/supabase";
 import { getCurrentOffice, updatePerson } from "../services/people";
+import { notifyWhatsAppEvent } from "../services/whatsapp";
 
 function formatAmount(value) {
   return Math.abs(Number(value) || 0).toLocaleString("en-US");
@@ -40,6 +41,17 @@ function isDebt(transaction) {
 
 function isPayment(transaction) {
   return getTransactionType(transaction) === "payment";
+}
+
+async function getNotificationWarning(transactionId, eventType) {
+  try {
+    const result = await notifyWhatsAppEvent(transactionId, eventType);
+    if (result.sent || result.duplicate) return "";
+    return result.reason || result.error || "لم يتم إرسال الإشعار";
+  } catch (error) {
+    console.error("تعذر إرسال إشعار WhatsApp:", error);
+    return error?.message || "تعذر إرسال إشعار WhatsApp";
+  }
 }
 
 async function getOfficeTransactions(officeId) {
@@ -86,6 +98,7 @@ function People() {
     phone: "",
     address: "",
     amount: "",
+    expiresOn: "",
     notes: "",
   });
 
@@ -93,6 +106,7 @@ function People() {
     amount: "",
     note: "",
     date: new Date().toISOString().split("T")[0],
+    expiresOn: "",
   });
 
   async function loadPeople() {
@@ -181,6 +195,7 @@ function People() {
       if (!office) return;
 
       const amount = Math.abs(Number(form.amount) || 0);
+      let notificationWarning = "";
 
       const { data: person, error: personError } = await supabase
         .from("people")
@@ -202,7 +217,7 @@ function People() {
 
       // تسجيل الرصيد الافتتاحي كدين
       if (amount > 0) {
-        const { error: transactionError } = await supabase
+        const { data: initialDebt, error: transactionError } = await supabase
           .from("transactions")
           .insert({
             office_id: office.id,
@@ -212,9 +227,13 @@ function People() {
             amount,
             note: "الرصيد الافتتاحي",
             transaction_date: new Date().toISOString().split("T")[0],
-          });
+            expires_on: form.expiresOn || null,
+          })
+          .select("id")
+          .single();
 
-        if (transactionError) console.error(transactionError);
+        if (transactionError) throw transactionError;
+        notificationWarning = await getNotificationWarning(initialDebt.id, "activation");
       }
 
       setForm({
@@ -222,11 +241,15 @@ function People() {
         phone: "",
         address: "",
         amount: "",
+        expiresOn: "",
         notes: "",
       });
 
       setShowCreate(false);
       await loadPeople();
+      if (notificationWarning) {
+        alert(`تم حفظ الشخص والدين، لكن لم يُرسل إشعار WhatsApp: ${notificationWarning}`);
+      }
     } catch (err) {
       console.error("خطأ في إضافة الشخص:", err);
       alert(err?.message || "تعذر إضافة الشخص");
@@ -242,6 +265,7 @@ function People() {
       phone: person.phone || "",
       address: person.address || "",
       amount: "",
+      expiresOn: "",
       notes: person.notes || "",
     });
     setShowEdit(true);
@@ -280,6 +304,7 @@ function People() {
       amount: "",
       note: "",
       date: new Date().toISOString().split("T")[0],
+      expiresOn: "",
     });
     setShowTransaction(true);
   }
@@ -296,13 +321,22 @@ function People() {
     }
 
     if (!selectedPerson) return;
+    if (
+      transactionType === "debt" &&
+      transactionForm.expiresOn &&
+      transactionForm.expiresOn < transactionForm.date
+    ) {
+      alert("تاريخ الانتهاء يجب ألا يسبق تاريخ تسجيل الدين");
+      return;
+    }
 
     try {
       setSaving(true);
+      let notificationWarning = "";
       const office = await getCurrentOffice();
       if (!office) return;
 
-      const { error: transactionError } = await supabase
+      const { data: transaction, error: transactionError } = await supabase
         .from("transactions")
         .insert({
           office_id: office.id,
@@ -312,7 +346,11 @@ function People() {
           amount,
           note: transactionForm.note.trim() || null,
           transaction_date: transactionForm.date,
-        });
+          expires_on:
+            transactionType === "debt" ? transactionForm.expiresOn || null : null,
+        })
+        .select("id")
+        .single();
 
       if (transactionError) throw transactionError;
 
@@ -336,9 +374,19 @@ function People() {
 
       if (balanceError) console.error("خطأ في تحديث الرصيد:", balanceError);
 
+      if (transactionType === "debt" || transactionType === "payment") {
+        notificationWarning = await getNotificationWarning(
+          transaction.id,
+          transactionType === "debt" ? "activation" : "payment"
+        );
+      }
+
       setShowTransaction(false);
       setSelectedPerson(null);
       await loadPeople();
+      if (notificationWarning) {
+        alert(`تم تسجيل الحركة، لكن لم يُرسل إشعار WhatsApp: ${notificationWarning}`);
+      }
     } catch (err) {
       console.error("خطأ في إضافة الحركة:", err);
       alert(err?.message || "تعذر حفظ الحركة");
@@ -724,13 +772,13 @@ function People() {
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
                   <label className="mb-1.5 block text-xs font-bold text-slate-700">
-                    رقم الهاتف
+                    رقم الهاتف مع رمز الدولة
                   </label>
                   <input
                     type="text"
                     value={form.phone}
                     onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                    placeholder="05XXXXXXXX"
+                    placeholder="+9665XXXXXXXX"
                     dir="ltr"
                     className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm font-medium outline-none text-right focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
                   />
@@ -765,6 +813,22 @@ function People() {
                 />
                 <p className="mt-1 text-[11px] text-slate-400">
                   اتركه 0 إذا لم يكن هناك دين سابق مسجل.
+                </p>
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-bold text-slate-700">
+                  تاريخ انتهاء الدين (اختياري)
+                </label>
+                <input
+                  type="date"
+                  min={new Date().toISOString().split("T")[0]}
+                  value={form.expiresOn}
+                  onChange={(e) => setForm({ ...form, expiresOn: e.target.value })}
+                  className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm font-medium outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                />
+                <p className="mt-1 text-[11px] text-slate-400">
+                  يُستخدم عند تسجيل رصيد افتتاحي أكبر من صفر.
                 </p>
               </div>
 
@@ -845,11 +909,12 @@ function People() {
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1.5 block text-xs font-bold text-slate-700">رقم الهاتف</label>
+                  <label className="mb-1.5 block text-xs font-bold text-slate-700">رقم الهاتف مع رمز الدولة</label>
                   <input
                     type="text"
                     value={form.phone}
                     onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                    placeholder="+9665XXXXXXXX"
                     dir="ltr"
                     className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm font-medium outline-none text-right focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
                   />
@@ -967,6 +1032,23 @@ function People() {
                   className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm font-semibold outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
                 />
               </div>
+
+              {transactionType === "debt" && (
+                <div>
+                  <label className="mb-1.5 block text-xs font-bold text-slate-700">
+                    تاريخ الانتهاء (اختياري)
+                  </label>
+                  <input
+                    type="date"
+                    min={transactionForm.date}
+                    value={transactionForm.expiresOn}
+                    onChange={(e) =>
+                      setTransactionForm({ ...transactionForm, expiresOn: e.target.value })
+                    }
+                    className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm font-semibold outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                  />
+                </div>
+              )}
 
               <div>
                 <label className="mb-1.5 block text-xs font-bold text-slate-700">

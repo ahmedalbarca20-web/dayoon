@@ -7,6 +7,7 @@ import People from "./pages/People";
 import PersonReport from "./pages/PersonReport";
 import Reports from "./pages/Reports";
 import Settings from "./pages/Settings";
+import Reminders from "./pages/Reminders";
 import Login from "./pages/Login";
 import Admin from "./pages/Admin";
 
@@ -41,6 +42,7 @@ function App() {
       <Route path="/people/:id/report" element={<OfficePage><PersonReport /></OfficePage>} />
       <Route path="/reports" element={<OfficePage><Reports /></OfficePage>} />
       <Route path="/settings" element={<OfficePage><Settings /></OfficePage>} />
+      <Route path="/reminders" element={<OfficePage><Reminders /></OfficePage>} />
 
       <Route path="*" element={<Navigate to="/login" replace />} />
     </Routes>
